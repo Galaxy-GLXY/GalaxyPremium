@@ -88,14 +88,14 @@ G.Parent = LP:WaitForChild("PlayerGui")
 local NeonRed = Color3.fromRGB(255, 0, 0)
 
 _G.Active = true
-_G.TargetName = "" 
-_G.Speed = Config.Speed 
-_G.Fly = false 
-_G.TPNearest = false 
-_G.Aim = false 
+_G.TargetName = ""
+_G.Speed = Config.Speed
+_G.Fly = false
+_G.TPNearest = false
+_G.Aim = false
 _G.ESP = false
-_G.LoopTP = false 
-_G.Bring = false 
+_G.LoopTP = false
+_G.Bring = false
 _G.VoidActive = false
 
 local LastPosBeforeVoid = nil
@@ -103,17 +103,31 @@ local CurrentVoidPlate = nil
 
 local function GiveNoclip()
     if not _G.Active then return end
+    local backpack = LP:FindFirstChild("Backpack") or LP:WaitForChild("Backpack")
+    if backpack:FindFirstChild("Noclip") or (LP.Character and LP.Character:FindFirstChild("Noclip")) then return end
     local Tool = Instance.new("Tool")
     Tool.Name = "Noclip"
     Tool.RequiresHandle = false
     Tool.CanBeDropped = false
     Tool.ToolTip = "Cầm trên tay để đi xuyên tường"
-    Tool.Parent = LP:WaitForChild("Backpack")
+    Tool.Parent = backpack
 end
 
-local charAddedConnection = LP.CharacterAdded:Connect(function()
-    task.wait(0.5)
-    GiveNoclip()
+local function GetCharParts()
+    local char = LP.Character
+    if not char or not char.Parent then return nil, nil, nil end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum or hum.Health <= 0 then return nil, nil, nil end
+    return char, hrp, hum
+end
+
+local charAddedConnection = LP.CharacterAdded:Connect(function(newChar)
+    task.spawn(function()
+        newChar:WaitForChild("HumanoidRootPart", 10)
+        newChar:WaitForChild("Humanoid", 10)
+        GiveNoclip()
+    end)
 end)
 
 local introFinished = false
@@ -394,8 +408,9 @@ VoidBtnInMenu.MouseButton1Click:Connect(function()
     VoidBtnInMenu.Text = "TP TO VOID: " .. (Config.VoidActive and "ON" or "OFF")
     VoidBtnInMenu.TextColor3 = Config.VoidActive and NeonRed or Color3.new(1,1,1)
     
-    if Config.VoidActive and LP.Character and LP.Character:FindFirstChild("HumanoidRootPart") then 
-        LastPosBeforeVoid = LP.Character.HumanoidRootPart.CFrame
+    local _, hrp = GetCharParts()
+    if Config.VoidActive and hrp then 
+        LastPosBeforeVoid = hrp.CFrame
         if not CurrentVoidPlate then
             CurrentVoidPlate = Instance.new("Part", workspace)
             CurrentVoidPlate.Name = "Galaxy_Void"
@@ -405,10 +420,10 @@ VoidBtnInMenu.MouseButton1Click:Connect(function()
             CurrentVoidPlate.Color = Color3.fromRGB(255, 255, 255)
             CurrentVoidPlate.Material = Enum.Material.SmoothPlastic
         end
-        CurrentVoidPlate.Position = Vector3.new(LP.Character.HumanoidRootPart.Position.X, -505, LP.Character.HumanoidRootPart.Position.Z)
-        LP.Character.HumanoidRootPart.CFrame = CFrame.new(CurrentVoidPlate.Position + Vector3.new(0, 5, 0))
-    elseif not Config.VoidActive and LP.Character and LP.Character:FindFirstChild("HumanoidRootPart") then 
-        LP.Character.HumanoidRootPart.CFrame = LastPosBeforeVoid or CFrame.new(0, 50, 0)
+        CurrentVoidPlate.Position = Vector3.new(hrp.Position.X, -505, hrp.Position.Z)
+        hrp.CFrame = CFrame.new(CurrentVoidPlate.Position + Vector3.new(0, 5, 0))
+    elseif not Config.VoidActive and hrp then 
+        hrp.CFrame = LastPosBeforeVoid or CFrame.new(0, 50, 0)
     end
 end)
 
@@ -424,8 +439,9 @@ end
 local function GetNearestPlayer()
     local nearest = nil
     local shortestDistance = math.huge
-    if LP.Character and LP.Character:FindFirstChild("HumanoidRootPart") then
-        local myPos = LP.Character.HumanoidRootPart.Position
+    local _, myHRP = GetCharParts()
+    if myHRP then
+        local myPos = myHRP.Position
         for _, p in pairs(Players:GetPlayers()) do
             if p ~= LP and p.Character then
                 local hum = p.Character:FindFirstChildOfClass("Humanoid")
@@ -474,7 +490,7 @@ Close.MouseButton1Click:Connect(function()
         for _, part in pairs(LP.Character:GetDescendants()) do if part:IsA("BasePart") then part.CanCollide = true end end
     end
     local t1 = LP.Backpack:FindFirstChild("Noclip")
-    local t2 = LP.Character:FindFirstChild("Noclip")
+    local t2 = LP.Character and LP.Character:FindFirstChild("Noclip")
     if t1 then t1:Destroy() end if t2 then t2:Destroy() end
     for _, p in pairs(Players:GetPlayers()) do if p.Character and p.Character:FindFirstChild("Head") then local tag = p.Character.Head:FindFirstChild("G_Tag") if tag then tag:Destroy() end end end
     if CurrentVoidPlate then CurrentVoidPlate:Destroy() end
@@ -502,7 +518,7 @@ ToggleBtn.MouseButton1Click:Connect(function()
     Main.Visible = not Main.Visible
 end)
 
-local function GetDirection()
+local function GetMoveDir(hum)
     local moveVector = Vector3.zero
     if UIS:IsKeyDown(Enum.KeyCode.W) or UIS:IsKeyDown(Enum.KeyCode.Up) then
         moveVector = moveVector + Vector3.new(0, 0, -1)
@@ -517,34 +533,58 @@ local function GetDirection()
         moveVector = moveVector + Vector3.new(1, 0, 0)
     end
 
-    if LP.Character and LP.Character:FindFirstChildOfClass("Humanoid") then
-        local hum = LP.Character:FindFirstChildOfClass("Humanoid")
-        if hum.MoveDirection.Magnitude > 0 and moveVector.Magnitude == 0 then
-            return hum.MoveDirection
-        end
-    end
-
     if moveVector.Magnitude > 0 then
         moveVector = moveVector.Unit
         local camCFrame = Camera.CFrame
-        local forward = Vector3.new(camCFrame.LookVector.X, 0, camCFrame.LookVector.Z).Unit
-        local right = Vector3.new(camCFrame.RightVector.X, 0, camCFrame.RightVector.Z).Unit
+        local forward = Vector3.new(camCFrame.LookVector.X, 0, camCFrame.LookVector.Z)
+        local right = Vector3.new(camCFrame.RightVector.X, 0, camCFrame.RightVector.Z)
+        if forward.Magnitude > 0 then forward = forward.Unit end
+        if right.Magnitude > 0 then right = right.Unit end
         return (forward * -moveVector.Z + right * moveVector.X).Unit
+    end
+
+    if hum and hum.MoveDirection.Magnitude > 0 then
+        local md = hum.MoveDirection
+        local flat = Vector3.new(md.X, 0, md.Z)
+        if flat.Magnitude > 0 then
+            return flat.Unit
+        end
     end
 
     return Vector3.zero
 end
 
-steppedConnection = RS.Stepped:Connect(function(time, deltaTime)
+local function ApplyLoopWalkSpeed(myHRP, hum, deltaTime)
+    local targetSpeed = tonumber(_G.Speed) or 16
+    if targetSpeed <= 16 then return end
+
+    if hum.WalkSpeed < 16 then
+        hum.WalkSpeed = 16
+    end
+
+    local dir = GetMoveDir(hum)
+    if dir.Magnitude > 0 then
+        local extraSpeed = math.max(0, targetSpeed - 16)
+        local step = dir * extraSpeed * deltaTime
+        myHRP.CFrame = myHRP.CFrame + step
+
+        local curVel = myHRP.AssemblyLinearVelocity
+        local flatVel = Vector3.new(curVel.X, 0, curVel.Z)
+        if flatVel.Magnitude < targetSpeed then
+            local desiredFlat = dir * targetSpeed
+            myHRP.AssemblyLinearVelocity = Vector3.new(desiredFlat.X, curVel.Y, desiredFlat.Z)
+        end
+    end
+end
+
+steppedConnection = RS.Stepped:Connect(function(_, deltaTime)
     if not _G.Active or not introFinished then return end
     pcall(function()
-        local myChar = LP.Character
-        if not myChar or not myChar:FindFirstChild("HumanoidRootPart") then return end
-        local myHRP = myChar.HumanoidRootPart
-        local hum = myChar:FindFirstChildOfClass("Humanoid")
+        local myChar, myHRP, hum = GetCharParts()
+        if not myChar or not myHRP or not hum then return end
 
-        if LP.Character:FindFirstChild("Noclip") then
-            for _, part in pairs(LP.Character:GetDescendants()) do
+        if myChar:FindFirstChild("Noclip") then
+            for _, part in pairs(myChar:GetDescendants()) do
                 if part:IsA("BasePart") then part.CanCollide = false end
             end
         end
@@ -553,14 +593,7 @@ steppedConnection = RS.Stepped:Connect(function(time, deltaTime)
             CurrentVoidPlate.Position = Vector3.new(myHRP.Position.X, -505, myHRP.Position.Z)
         end
 
-        if _G.Speed > 16 then
-            if hum then hum.WalkSpeed = 16 end
-            local moveDirection = GetDirection()
-            if moveDirection.Magnitude > 0 then
-                local moveDelta = moveDirection * (_G.Speed - 16) * deltaTime
-                myHRP.CFrame = myHRP.CFrame + moveDelta
-            end
-        end
+        ApplyLoopWalkSpeed(myHRP, hum, deltaTime)
 
         if _G.TPNearest then
             local t = GetNearestPlayer()
@@ -595,12 +628,13 @@ end)
 heartbeatConnection = RS.Heartbeat:Connect(function()
     if not _G.Active or not introFinished then return end
     pcall(function()
-        if _G.Fly and LP.Character and LP.Character:FindFirstChild("HumanoidRootPart") then 
-            LP.Character.HumanoidRootPart.Velocity = Vector3.new(0, 50, 0) 
+        local myChar, myHRP, _ = GetCharParts()
+        if not myChar or not myHRP then return end
+
+        if _G.Fly then
+            myHRP.Velocity = Vector3.new(0, 50, 0)
         end
-        
-        if not LP.Character or not LP.Character:FindFirstChild("HumanoidRootPart") then return end
-        local myHRP = LP.Character.HumanoidRootPart
+
         local targetHRP = nil
         local closestDist = 1000
 
@@ -648,8 +682,9 @@ task.spawn(function()
     _G.Bring = Config.Bring
     _G.VoidActive = Config.VoidActive
 
-    if Config.VoidActive and LP.Character and LP.Character:FindFirstChild("HumanoidRootPart") then 
-        LastPosBeforeVoid = LP.Character.HumanoidRootPart.CFrame
+    local _, hrp = GetCharParts()
+    if Config.VoidActive and hrp then
+        LastPosBeforeVoid = hrp.CFrame
         if not CurrentVoidPlate then
             CurrentVoidPlate = Instance.new("Part", workspace)
             CurrentVoidPlate.Name = "Galaxy_Void"
@@ -659,7 +694,7 @@ task.spawn(function()
             CurrentVoidPlate.Color = Color3.fromRGB(255, 255, 255)
             CurrentVoidPlate.Material = Enum.Material.SmoothPlastic
         end
-        CurrentVoidPlate.Position = Vector3.new(LP.Character.HumanoidRootPart.Position.X, -505, LP.Character.HumanoidRootPart.Position.Z)
-        LP.Character.HumanoidRootPart.CFrame = CFrame.new(CurrentVoidPlate.Position + Vector3.new(0, 5, 0))
+        CurrentVoidPlate.Position = Vector3.new(hrp.Position.X, -505, hrp.Position.Z)
+        hrp.CFrame = CFrame.new(CurrentVoidPlate.Position + Vector3.new(0, 5, 0))
     end
 end)
