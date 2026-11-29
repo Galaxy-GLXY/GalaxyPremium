@@ -100,6 +100,7 @@ _G.VoidActive = false
 
 local LastPosBeforeVoid = nil
 local CurrentVoidPlate = nil
+local targetVelHistory = {}
 
 local function GiveNoclip()
     if not _G.Active then return end
@@ -577,6 +578,55 @@ local function ApplyLoopWalkSpeed(myHRP, hum, deltaTime)
     end
 end
 
+local function StickAndPredictTarget(myHRP, targetPlayer, targetHRP, deltaTime)
+    local dt = math.clamp(deltaTime or 0.016, 0.001, 0.05)
+    local vel = targetHRP.AssemblyLinearVelocity
+    local flatVel = Vector3.new(vel.X, 0, vel.Z)
+
+    local targetHum = targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChildOfClass("Humanoid")
+    local moveDir = Vector3.zero
+    local moveSpeed = flatVel.Magnitude
+    if targetHum and targetHum.MoveDirection.Magnitude > 0.05 then
+        local md = targetHum.MoveDirection
+        local flatMd = Vector3.new(md.X, 0, md.Z)
+        if flatMd.Magnitude > 0 then
+            moveDir = flatMd.Unit
+            local walkSpd = targetHum.WalkSpeed > 0 and targetHum.WalkSpeed or 16
+            if moveSpeed < walkSpd * 0.75 then
+                moveSpeed = walkSpd
+            end
+        end
+    elseif flatVel.Magnitude > 0.5 then
+        moveDir = flatVel.Unit
+    end
+
+    local hist = targetVelHistory[targetPlayer]
+    local accel = Vector3.zero
+    if hist then
+        accel = (flatVel - hist.vel) / math.max(hist.dt, 0.004)
+        accel = Vector3.new(math.clamp(accel.X, -250, 250), 0, math.clamp(accel.Z, -250, 250))
+    end
+    targetVelHistory[targetPlayer] = {vel = flatVel, dt = dt}
+
+    local intentVel = (moveDir.Magnitude > 0) and (moveDir * moveSpeed) or flatVel
+    local leadTime = math.clamp(dt * 2.2, 0.02, 0.09)
+    local predictedPos = targetHRP.Position
+        + (intentVel * leadTime)
+        + (accel * 0.5 * leadTime * leadTime)
+
+    local lookDir = moveDir.Magnitude > 0 and moveDir or (flatVel.Magnitude > 0.5 and flatVel.Unit or targetHRP.CFrame.LookVector)
+    local lookFlat = Vector3.new(lookDir.X, 0, lookDir.Z)
+    if lookFlat.Magnitude < 0.01 then
+        lookFlat = Vector3.new(targetHRP.CFrame.LookVector.X, 0, targetHRP.CFrame.LookVector.Z)
+    end
+    lookFlat = lookFlat.Unit
+
+    local stickCF = CFrame.lookAt(predictedPos, predictedPos + lookFlat) * CFrame.new(0, 0, 1.8)
+    myHRP.CFrame = stickCF
+    myHRP.AssemblyLinearVelocity = Vector3.new(intentVel.X, vel.Y, intentVel.Z)
+    myHRP.AssemblyAngularVelocity = Vector3.zero
+end
+
 steppedConnection = RS.Stepped:Connect(function(_, deltaTime)
     if not _G.Active or not introFinished then return end
     pcall(function()
@@ -598,20 +648,14 @@ steppedConnection = RS.Stepped:Connect(function(_, deltaTime)
         if _G.TPNearest then
             local t = GetNearestPlayer()
             if t and t.Character and t.Character:FindFirstChild("HumanoidRootPart") then
-                local targetHRP = t.Character.HumanoidRootPart
-                myHRP.CFrame = targetHRP.CFrame * CFrame.new(0, 0, 3)
-                myHRP.AssemblyLinearVelocity = targetHRP.AssemblyLinearVelocity
-                myHRP.AssemblyAngularVelocity = targetHRP.AssemblyAngularVelocity
+                StickAndPredictTarget(myHRP, t, t.Character.HumanoidRootPart, deltaTime)
             end
         end
 
         if _G.LoopTP then
             local t = GetPlayerSmart(_G.TargetName)
             if t and t.Character and t.Character:FindFirstChild("HumanoidRootPart") then
-                local targetHRP = t.Character.HumanoidRootPart
-                myHRP.CFrame = targetHRP.CFrame * CFrame.new(0, 0, 3)
-                myHRP.AssemblyLinearVelocity = targetHRP.AssemblyLinearVelocity
-                myHRP.AssemblyAngularVelocity = targetHRP.AssemblyAngularVelocity
+                StickAndPredictTarget(myHRP, t, t.Character.HumanoidRootPart, deltaTime)
             end
         end
 
@@ -625,7 +669,7 @@ steppedConnection = RS.Stepped:Connect(function(_, deltaTime)
     end)
 end)
 
-heartbeatConnection = RS.Heartbeat:Connect(function()
+heartbeatConnection = RS.Heartbeat:Connect(function(deltaTime)
     if not _G.Active or not introFinished then return end
     pcall(function()
         local myChar, myHRP, _ = GetCharParts()
@@ -633,6 +677,20 @@ heartbeatConnection = RS.Heartbeat:Connect(function()
 
         if _G.Fly then
             myHRP.Velocity = Vector3.new(0, 50, 0)
+        end
+
+        if _G.TPNearest then
+            local t = GetNearestPlayer()
+            if t and t.Character and t.Character:FindFirstChild("HumanoidRootPart") then
+                StickAndPredictTarget(myHRP, t, t.Character.HumanoidRootPart, deltaTime)
+            end
+        end
+
+        if _G.LoopTP then
+            local t = GetPlayerSmart(_G.TargetName)
+            if t and t.Character and t.Character:FindFirstChild("HumanoidRootPart") then
+                StickAndPredictTarget(myHRP, t, t.Character.HumanoidRootPart, deltaTime)
+            end
         end
 
         local targetHRP = nil
