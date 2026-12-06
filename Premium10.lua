@@ -103,7 +103,6 @@ local CurrentVoidPlate = nil
 local targetVelHistory = {}
 local flankToggle = false
 local lastFlankSwitch = 0
-local lastAnchorLook = nil
 
 local function GiveNoclip()
     if not _G.Active then return end
@@ -126,23 +125,10 @@ local function GetCharParts()
     return char, hrp, hum
 end
 
-local function StabilizeCamera(hum)
-    local cam = workspace.CurrentCamera
-    if cam and hum then
-        if cam.CameraType ~= Enum.CameraType.Custom then
-            cam.CameraType = Enum.CameraType.Custom
-        end
-        if cam.CameraSubject ~= hum then
-            cam.CameraSubject = hum
-        end
-    end
-end
-
 local charAddedConnection = LP.CharacterAdded:Connect(function(newChar)
     task.spawn(function()
         newChar:WaitForChild("HumanoidRootPart", 10)
-        local hum = newChar:WaitForChild("Humanoid", 10)
-        StabilizeCamera(hum)
+        newChar:WaitForChild("Humanoid", 10)
         GiveNoclip()
     end)
 end)
@@ -636,25 +622,10 @@ local function StickAndPredictTarget(myHRP, targetPlayer, targetHRP, deltaTime)
         lastFlankSwitch = now
     end
 
-    local flatLook = Vector3.new(targetHRP.CFrame.LookVector.X, 0, targetHRP.CFrame.LookVector.Z)
-    if flatLook.Magnitude < 0.01 then
-        flatLook = lastAnchorLook or Vector3.new(0, 0, -1)
-    else
-        flatLook = flatLook.Unit
-        if lastAnchorLook then
-            flatLook = lastAnchorLook:Lerp(flatLook, 0.25)
-            if flatLook.Magnitude > 0.01 then
-                flatLook = flatLook.Unit
-            end
-        end
-        lastAnchorLook = flatLook
-    end
-
     local zOffset = flankToggle and 2.6 or -2.6
-    local anchorCF = CFrame.lookAt(predictedPos, predictedPos + flatLook)
+    local anchorCF = CFrame.lookAt(predictedPos, predictedPos + targetHRP.CFrame.LookVector * Vector3.new(1, 0, 1))
     local desiredPos = (anchorCF * CFrame.new(0, 0, zOffset)).Position
-    local faceTargetPos = Vector3.new(predictedPos.X, desiredPos.Y, predictedPos.Z)
-    local faceCF = CFrame.lookAt(desiredPos, faceTargetPos)
+    local faceCF = CFrame.lookAt(desiredPos, predictedPos)
 
     myHRP.CFrame = faceCF
     myHRP.AssemblyLinearVelocity = Vector3.new(intentVel.X, vel.Y, intentVel.Z)
@@ -666,8 +637,6 @@ steppedConnection = RS.Stepped:Connect(function(_, deltaTime)
     pcall(function()
         local myChar, myHRP, hum = GetCharParts()
         if not myChar or not myHRP or not hum then return end
-
-        StabilizeCamera(hum)
 
         if myChar:FindFirstChild("Noclip") then
             for _, part in pairs(myChar:GetDescendants()) do
@@ -708,10 +677,8 @@ end)
 heartbeatConnection = RS.Heartbeat:Connect(function(deltaTime)
     if not _G.Active or not introFinished then return end
     pcall(function()
-        local myChar, myHRP, hum = GetCharParts()
+        local myChar, myHRP, _ = GetCharParts()
         if not myChar or not myHRP then return end
-
-        StabilizeCamera(hum)
 
         if _G.Fly then
             myHRP.Velocity = Vector3.new(0, 50, 0)
