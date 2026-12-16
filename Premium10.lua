@@ -11,6 +11,9 @@ local HttpService = game:GetService("HttpService")
 for _, v in pairs(LP.PlayerGui:GetChildren()) do
     if v.Name:find("Galaxy") then v:Destroy() end
 end
+for _, v in pairs(workspace:GetChildren()) do
+    if v.Name == "Galaxy_WaterWalk" or v.Name == "Galaxy_Void" then v:Destroy() end
+end
 
 local ConfigFileName = "GALAXY_PREMIUM_CONFIG.json"
 local Config = {
@@ -64,6 +67,7 @@ local function ApplyFFlags()
     Lighting.ExposureCompensation = -0.5
     Lighting.FogEnd = 9e9
     local function Optimize(obj)
+        if obj.Name == "Galaxy_WaterWalk" or obj.Name == "Galaxy_Void" then return end
         if obj:IsA("BasePart") or obj:IsA("MeshPart") then
             obj.Material = Enum.Material.SmoothPlastic
             obj.CastShadow = false
@@ -100,9 +104,59 @@ _G.VoidActive = false
 
 local LastPosBeforeVoid = nil
 local CurrentVoidPlate = nil
+local WaterWalkPart = nil
 local targetVelHistory = {}
 local flankToggle = false
 local lastFlankSwitch = 0
+local lastAnchorLook = nil
+local skillBurstUntil = 0
+
+local function EnsureWaterWalkPart(x, z)
+    if not _G.Active then return end
+    if not WaterWalkPart or not WaterWalkPart.Parent then
+        WaterWalkPart = Instance.new("Part")
+        WaterWalkPart.Name = "Galaxy_WaterWalk"
+        WaterWalkPart.Size = Vector3.new(900000, 1, 900000)
+        WaterWalkPart.Anchored = true
+        WaterWalkPart.CanCollide = true
+        WaterWalkPart.Transparency = 1
+        WaterWalkPart.CastShadow = false
+        WaterWalkPart.Material = Enum.Material.SmoothPlastic
+        WaterWalkPart.Position = Vector3.new(x or 0, -0.5, z or 0)
+        WaterWalkPart.Parent = workspace
+    elseif x and z then
+        WaterWalkPart.Position = Vector3.new(x, -0.5, z)
+    end
+end
+
+EnsureWaterWalkPart(0, 0)
+
+local SkillKeys = {
+    [Enum.KeyCode.Z] = true,
+    [Enum.KeyCode.X] = true,
+    [Enum.KeyCode.C] = true,
+    [Enum.KeyCode.V] = true,
+    [Enum.KeyCode.F] = true
+}
+
+local inputBeganConnection = UIS.InputBegan:Connect(function(input, gameProcessed)
+    if not _G.Active or not _G.Aim then return end
+    if SkillKeys[input.KeyCode] or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        skillBurstUntil = os.clock() + 0.55
+    end
+end)
+
+local function IsSkillAimActive()
+    if os.clock() <= skillBurstUntil then
+        return true
+    end
+    for keyCode in pairs(SkillKeys) do
+        if UIS:IsKeyDown(keyCode) then
+            return true
+        end
+    end
+    return false
+end
 
 local function GiveNoclip()
     if not _G.Active then return end
@@ -125,10 +179,23 @@ local function GetCharParts()
     return char, hrp, hum
 end
 
+local function StabilizeCamera(hum)
+    local cam = workspace.CurrentCamera
+    if cam and hum then
+        if cam.CameraType ~= Enum.CameraType.Custom then
+            cam.CameraType = Enum.CameraType.Custom
+        end
+        if cam.CameraSubject ~= hum then
+            cam.CameraSubject = hum
+        end
+    end
+end
+
 local charAddedConnection = LP.CharacterAdded:Connect(function(newChar)
     task.spawn(function()
         newChar:WaitForChild("HumanoidRootPart", 10)
-        newChar:WaitForChild("Humanoid", 10)
+        local hum = newChar:WaitForChild("Humanoid", 10)
+        StabilizeCamera(hum)
         GiveNoclip()
     end)
 end)
@@ -487,6 +554,7 @@ Close.MouseButton1Click:Connect(function()
     if steppedConnection then steppedConnection:Disconnect() end
     if heartbeatConnection then heartbeatConnection:Disconnect() end
     if charAddedConnection then charAddedConnection:Disconnect() end
+    if inputBeganConnection then inputBeganConnection:Disconnect() end
 
     if LP.Character and LP.Character:FindFirstChild("Humanoid") then
         LP.Character.Humanoid.WalkSpeed = 16
@@ -497,6 +565,7 @@ Close.MouseButton1Click:Connect(function()
     if t1 then t1:Destroy() end if t2 then t2:Destroy() end
     for _, p in pairs(Players:GetPlayers()) do if p.Character and p.Character:FindFirstChild("Head") then local tag = p.Character.Head:FindFirstChild("G_Tag") if tag then tag:Destroy() end end end
     if CurrentVoidPlate then CurrentVoidPlate:Destroy() end
+    if WaterWalkPart then WaterWalkPart:Destroy() end
     G:Destroy()
 end)
 
@@ -622,14 +691,53 @@ local function StickAndPredictTarget(myHRP, targetPlayer, targetHRP, deltaTime)
         lastFlankSwitch = now
     end
 
+    local flatLook = Vector3.new(targetHRP.CFrame.LookVector.X, 0, targetHRP.CFrame.LookVector.Z)
+    if flatLook.Magnitude < 0.01 then
+        flatLook = lastAnchorLook or Vector3.new(0, 0, -1)
+    else
+        flatLook = flatLook.Unit
+        if lastAnchorLook then
+            flatLook = lastAnchorLook:Lerp(flatLook, 0.25)
+            if flatLook.Magnitude > 0.01 then
+                flatLook = flatLook.Unit
+            end
+        end
+        lastAnchorLook = flatLook
+    end
+
     local zOffset = flankToggle and 2.6 or -2.6
-    local anchorCF = CFrame.lookAt(predictedPos, predictedPos + targetHRP.CFrame.LookVector * Vector3.new(1, 0, 1))
+    local anchorCF = CFrame.lookAt(predictedPos, predictedPos + flatLook)
     local desiredPos = (anchorCF * CFrame.new(0, 0, zOffset)).Position
-    local faceCF = CFrame.lookAt(desiredPos, predictedPos)
+    local faceTargetPos = Vector3.new(predictedPos.X, desiredPos.Y, predictedPos.Z)
+    local faceCF = CFrame.lookAt(desiredPos, faceTargetPos)
 
     myHRP.CFrame = faceCF
     myHRP.AssemblyLinearVelocity = Vector3.new(intentVel.X, vel.Y, intentVel.Z)
     myHRP.AssemblyAngularVelocity = Vector3.zero
+end
+
+local function ApplySmartAim(myHRP, targetHRP, deltaTime)
+    if not _G.Aim or not myHRP or not targetHRP then return end
+    local dt = math.clamp(deltaTime or 0.016, 0.001, 0.05)
+    local skillMode = IsSkillAimActive()
+    local dist = (myHRP.Position - targetHRP.Position).Magnitude
+    local travelLead = math.clamp((dist / 180) + (skillMode and dt * 2.5 or dt * 1.1), 0.01, 0.16)
+    local predictedTargetPos = targetHRP.Position + (targetHRP.AssemblyLinearVelocity * travelLead)
+
+    local lookPos = Vector3.new(predictedTargetPos.X, myHRP.Position.Y, predictedTargetPos.Z)
+    myHRP.CFrame = CFrame.new(myHRP.Position, lookPos)
+
+    if skillMode then
+        local cam = workspace.CurrentCamera
+        if cam and cam.CameraType == Enum.CameraType.Custom then
+            local aimPoint = predictedTargetPos + Vector3.new(0, 1.2, 0)
+            local dirToTarget = aimPoint - cam.CFrame.Position
+            if dirToTarget.Magnitude > 0.5 then
+                local desiredCamCF = CFrame.lookAt(cam.CFrame.Position, aimPoint)
+                cam.CFrame = cam.CFrame:Lerp(desiredCamCF, 0.35)
+            end
+        end
+    end
 end
 
 steppedConnection = RS.Stepped:Connect(function(_, deltaTime)
@@ -637,6 +745,9 @@ steppedConnection = RS.Stepped:Connect(function(_, deltaTime)
     pcall(function()
         local myChar, myHRP, hum = GetCharParts()
         if not myChar or not myHRP or not hum then return end
+
+        StabilizeCamera(hum)
+        EnsureWaterWalkPart(myHRP.Position.X, myHRP.Position.Z)
 
         if myChar:FindFirstChild("Noclip") then
             for _, part in pairs(myChar:GetDescendants()) do
@@ -677,8 +788,11 @@ end)
 heartbeatConnection = RS.Heartbeat:Connect(function(deltaTime)
     if not _G.Active or not introFinished then return end
     pcall(function()
-        local myChar, myHRP, _ = GetCharParts()
+        local myChar, myHRP, hum = GetCharParts()
         if not myChar or not myHRP then return end
+
+        StabilizeCamera(hum)
+        EnsureWaterWalkPart(myHRP.Position.X, myHRP.Position.Z)
 
         if _G.Fly then
             myHRP.Velocity = Vector3.new(0, 50, 0)
@@ -704,21 +818,21 @@ heartbeatConnection = RS.Heartbeat:Connect(function(deltaTime)
         for _, v in pairs(Players:GetPlayers()) do
             if v ~= LP and v.Character and v.Character:FindFirstChild("HumanoidRootPart") then
                 local head = v.Character:FindFirstChild("Head")
-                local hum = v.Character:FindFirstChild("Humanoid")
+                local vHum = v.Character:FindFirstChild("Humanoid")
                 local hrp = v.Character.HumanoidRootPart
 
-                if _G.ESP and head and hum then
+                if _G.ESP and head and vHum then
                     local tag = head:FindFirstChild("G_Tag")
                     if not tag then
                         tag = Instance.new("BillboardGui", head); tag.Name = "G_Tag"; tag.Size = UDim2.new(0, 200, 0, 100); tag.AlwaysOnTop = true; tag.StudsOffset = Vector3.new(0, 3, 0)
                         local l = Instance.new("TextLabel", tag); l.Size = UDim2.new(1,0,1,0); l.BackgroundTransparency = 1; l.TextColor3 = NeonRed; l.Font = Enum.Font.SourceSansBold; l.TextSize = 16
                     end
-                    tag.TextLabel.Text = v.Name.."\nHP: "..math.floor(hum.Health).."\n"..math.floor((myHRP.Position - hrp.Position).Magnitude).."m"
+                    tag.TextLabel.Text = v.Name.."\nHP: "..math.floor(vHum.Health).."\n"..math.floor((myHRP.Position - hrp.Position).Magnitude).."m"
                 elseif not _G.ESP and head and head:FindFirstChild("G_Tag") then
                     head.G_Tag:Destroy()
                 end
 
-                if _G.Aim and hum and hum.Health > 0 then
+                if _G.Aim and vHum and vHum.Health > 0 then
                     local dist = (myHRP.Position - hrp.Position).Magnitude
                     if dist < closestDist then closestDist = dist; targetHRP = hrp end
                 end
@@ -726,8 +840,7 @@ heartbeatConnection = RS.Heartbeat:Connect(function(deltaTime)
         end
 
         if _G.Aim and targetHRP then
-            local lookPos = Vector3.new(targetHRP.Position.X, myHRP.Position.Y, targetHRP.Position.Z)
-            myHRP.CFrame = CFrame.new(myHRP.Position, lookPos)
+            ApplySmartAim(myHRP, targetHRP, deltaTime)
         end
     end)
 end)
