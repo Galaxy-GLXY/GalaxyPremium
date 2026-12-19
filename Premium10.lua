@@ -90,7 +90,7 @@ G.ResetOnSpawn = false
 G.Parent = LP:WaitForChild("PlayerGui")
 
 local NeonRed = Color3.fromRGB(255, 0, 0)
-local FLY_UP_SPEED = 270
+local FLY_UP_SPEED = 250
 
 _G.Active = true
 _G.TargetName = ""
