@@ -11,9 +11,6 @@ local HttpService = game:GetService("HttpService")
 for _, v in pairs(LP.PlayerGui:GetChildren()) do
     if v.Name:find("Galaxy") then v:Destroy() end
 end
-for _, v in pairs(workspace:GetChildren()) do
-    if v.Name == "Galaxy_WaterWalk" or v.Name == "Galaxy_Void" then v:Destroy() end
-end
 
 local ConfigFileName = "GALAXY_PREMIUM_CONFIG.json"
 local Config = {
@@ -67,7 +64,7 @@ local function ApplyFFlags()
     Lighting.ExposureCompensation = -0.5
     Lighting.FogEnd = 9e9
     local function Optimize(obj)
-        if obj.Name == "Galaxy_WaterWalk" or obj.Name == "Galaxy_Void" then return end
+        if obj.Name == "Galaxy_SeaFloor" or obj.Name == "Galaxy_Void" then return end
         if obj:IsA("BasePart") or obj:IsA("MeshPart") then
             obj.Material = Enum.Material.SmoothPlastic
             obj.CastShadow = false
@@ -90,7 +87,6 @@ G.ResetOnSpawn = false
 G.Parent = LP:WaitForChild("PlayerGui")
 
 local NeonRed = Color3.fromRGB(255, 0, 0)
-local FLY_UP_SPEED = 250
 
 _G.Active = true
 _G.TargetName = ""
@@ -105,32 +101,13 @@ _G.VoidActive = false
 
 local LastPosBeforeVoid = nil
 local CurrentVoidPlate = nil
-local WaterWalkPart = nil
+local SeaFloorPart = nil
 local targetVelHistory = {}
 local flankToggle = false
 local lastFlankSwitch = 0
 local lastAnchorLook = nil
 local skillBurstUntil = 0
-
-local function EnsureWaterWalkPart(x, z)
-    if not _G.Active then return end
-    if not WaterWalkPart or not WaterWalkPart.Parent then
-        WaterWalkPart = Instance.new("Part")
-        WaterWalkPart.Name = "Galaxy_WaterWalk"
-        WaterWalkPart.Size = Vector3.new(900000, 1, 900000)
-        WaterWalkPart.Anchored = true
-        WaterWalkPart.CanCollide = true
-        WaterWalkPart.Transparency = 1
-        WaterWalkPart.CastShadow = false
-        WaterWalkPart.Material = Enum.Material.SmoothPlastic
-        WaterWalkPart.Position = Vector3.new(x or 0, -0.5, z or 0)
-        WaterWalkPart.Parent = workspace
-    elseif x and z then
-        WaterWalkPart.Position = Vector3.new(x, -0.5, z)
-    end
-end
-
-EnsureWaterWalkPart(0, 0)
+local lastTeleportTick = 0
 
 local SkillKeys = {
     [Enum.KeyCode.Z] = true,
@@ -157,6 +134,43 @@ local function IsSkillAimActive()
         end
     end
     return false
+end
+
+local function EnsureSeaFloor(x, z)
+    if not SeaFloorPart or not SeaFloorPart.Parent then
+        for _, old in pairs(workspace:GetChildren()) do
+            if old.Name == "Galaxy_SeaFloor" then old:Destroy() end
+        end
+        SeaFloorPart = Instance.new("Part")
+        SeaFloorPart.Name = "Galaxy_SeaFloor"
+        SeaFloorPart.Size = Vector3.new(2048, 10, 2048)
+        SeaFloorPart.Anchored = true
+        SeaFloorPart.CanCollide = true
+        SeaFloorPart.CanTouch = false
+        SeaFloorPart.CanQuery = false
+        SeaFloorPart.CastShadow = false
+        SeaFloorPart.Transparency = 1
+        SeaFloorPart.Parent = workspace
+    end
+    SeaFloorPart.CanCollide = true
+    SeaFloorPart.Transparency = 1
+    SeaFloorPart.Position = Vector3.new(x, -5.0, z)
+end
+
+local function EnforceSeaWalkBarrier(myHRP)
+    if not myHRP then return end
+    EnsureSeaFloor(myHRP.Position.X, myHRP.Position.Z)
+
+    if _G.VoidActive or _G.LoopTP or _G.TPNearest or (os.clock() - lastTeleportTick < 0.25) then
+        return
+    end
+
+    local minAllowedRootY = 3.0
+    if myHRP.Position.Y < minAllowedRootY and myHRP.Position.Y > -35.0 then
+        local curVel = myHRP.AssemblyLinearVelocity
+        myHRP.AssemblyLinearVelocity = Vector3.new(curVel.X, math.max(0, curVel.Y), curVel.Z)
+        myHRP.CFrame = CFrame.new(myHRP.Position.X, minAllowedRootY, myHRP.Position.Z) * myHRP.CFrame.Rotation
+    end
 end
 
 local function GiveNoclip()
@@ -194,10 +208,13 @@ end
 
 local charAddedConnection = LP.CharacterAdded:Connect(function(newChar)
     task.spawn(function()
-        newChar:WaitForChild("HumanoidRootPart", 10)
+        local hrp = newChar:WaitForChild("HumanoidRootPart", 10)
         local hum = newChar:WaitForChild("Humanoid", 10)
         StabilizeCamera(hum)
         GiveNoclip()
+        if hrp then
+            EnsureSeaFloor(hrp.Position.X, hrp.Position.Z)
+        end
     end)
 end)
 
@@ -480,6 +497,7 @@ VoidBtnInMenu.MouseButton1Click:Connect(function()
     VoidBtnInMenu.TextColor3 = Config.VoidActive and NeonRed or Color3.new(1,1,1)
     
     local _, hrp = GetCharParts()
+    lastTeleportTick = os.clock()
     if Config.VoidActive and hrp then 
         LastPosBeforeVoid = hrp.CFrame
         if not CurrentVoidPlate then
@@ -566,7 +584,7 @@ Close.MouseButton1Click:Connect(function()
     if t1 then t1:Destroy() end if t2 then t2:Destroy() end
     for _, p in pairs(Players:GetPlayers()) do if p.Character and p.Character:FindFirstChild("Head") then local tag = p.Character.Head:FindFirstChild("G_Tag") if tag then tag:Destroy() end end end
     if CurrentVoidPlate then CurrentVoidPlate:Destroy() end
-    if WaterWalkPart then WaterWalkPart:Destroy() end
+    if SeaFloorPart then SeaFloorPart:Destroy() end
     G:Destroy()
 end)
 
@@ -712,6 +730,7 @@ local function StickAndPredictTarget(myHRP, targetPlayer, targetHRP, deltaTime)
     local faceTargetPos = Vector3.new(predictedPos.X, desiredPos.Y, predictedPos.Z)
     local faceCF = CFrame.lookAt(desiredPos, faceTargetPos)
 
+    lastTeleportTick = now
     myHRP.CFrame = faceCF
     myHRP.AssemblyLinearVelocity = Vector3.new(intentVel.X, vel.Y, intentVel.Z)
     myHRP.AssemblyAngularVelocity = Vector3.zero
@@ -748,7 +767,7 @@ steppedConnection = RS.Stepped:Connect(function(_, deltaTime)
         if not myChar or not myHRP or not hum then return end
 
         StabilizeCamera(hum)
-        EnsureWaterWalkPart(myHRP.Position.X, myHRP.Position.Z)
+        EnsureSeaFloor(myHRP.Position.X, myHRP.Position.Z)
 
         if myChar:FindFirstChild("Noclip") then
             for _, part in pairs(myChar:GetDescendants()) do
@@ -783,6 +802,8 @@ steppedConnection = RS.Stepped:Connect(function(_, deltaTime)
                 t.Character.HumanoidRootPart.AssemblyLinearVelocity = myHRP.AssemblyLinearVelocity
             end
         end
+
+        EnforceSeaWalkBarrier(myHRP)
     end)
 end)
 
@@ -793,12 +814,11 @@ heartbeatConnection = RS.Heartbeat:Connect(function(deltaTime)
         if not myChar or not myHRP then return end
 
         StabilizeCamera(hum)
-        EnsureWaterWalkPart(myHRP.Position.X, myHRP.Position.Z)
+        EnsureSeaFloor(myHRP.Position.X, myHRP.Position.Z)
 
         if _G.Fly then
             local curVel = myHRP.AssemblyLinearVelocity
-            myHRP.AssemblyLinearVelocity = Vector3.new(curVel.X, FLY_UP_SPEED, curVel.Z)
-            myHRP.Velocity = Vector3.new(curVel.X, FLY_UP_SPEED, curVel.Z)
+            myHRP.AssemblyLinearVelocity = Vector3.new(curVel.X, 250, curVel.Z)
         end
 
         if _G.TPNearest then
@@ -814,6 +834,8 @@ heartbeatConnection = RS.Heartbeat:Connect(function(deltaTime)
                 StickAndPredictTarget(myHRP, t, t.Character.HumanoidRootPart, deltaTime)
             end
         end
+
+        EnforceSeaWalkBarrier(myHRP)
 
         local targetHRP = nil
         local closestDist = 1000
@@ -862,6 +884,9 @@ task.spawn(function()
     _G.VoidActive = Config.VoidActive
 
     local _, hrp = GetCharParts()
+    if hrp then
+        EnsureSeaFloor(hrp.Position.X, hrp.Position.Z)
+    end
     if Config.VoidActive and hrp then
         LastPosBeforeVoid = hrp.CFrame
         if not CurrentVoidPlate then
